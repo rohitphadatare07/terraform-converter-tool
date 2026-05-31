@@ -2,7 +2,7 @@
 Graph state shared across all LangGraph nodes.
 """
 from typing import Annotated, Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import operator
 
 
@@ -32,6 +32,7 @@ class ConversionState(BaseModel):
     Annotated fields with operator.add are automatically merged
     when multiple nodes update them in parallel branches.
     """
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
     # ── Input ──────────────────────────────────────────────────────────
     source_dir: str = ""                        # Root directory of GCP IaC
@@ -69,5 +70,3 @@ class ConversionState(BaseModel):
     warnings: Annotated[List[str], operator.add] = Field(default_factory=list)
     status: str = "pending"         # pending | running | completed | failed
 
-    class Config:
-        arbitrary_types_allowed = True

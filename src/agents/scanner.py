@@ -24,41 +24,45 @@ SKIP_DIRS = {
     ".tox", "venv", ".venv", "dist", "build",
 }
 
-# GCP resource type prefixes we recognise in Terraform
-GCP_RESOURCE_PREFIXES = [
-    "google_compute_", "google_container_", "google_sql_",
-    "google_storage_", "google_bigquery_", "google_pubsub_",
-    "google_cloud_run_", "google_cloudfunctions_", "google_iam_",
-    "google_project_", "google_dns_", "google_redis_",
-    "google_spanner_", "google_filestore_", "google_dataflow_",
-    "google_composer_", "google_dataproc_", "google_artifact_registry_",
-    "google_secret_manager_", "google_kms_", "google_logging_",
-    "google_monitoring_", "google_vpc_access_", "google_app_engine_",
-    "google_", # catch-all
-]
-
-YAML_GCP_KEYWORDS = [
-    "kind: Deployment", "kind: Service", "kind: Ingress",
-    "gke", "cloud-run", "cloudfunctions", "pubsub",
-    "cloudrun", "google.com",
-]
+# Maps GCP service keywords found in YAML/JSON to their Terraform resource type.
+# Only entries whose resource type the rest of the pipeline can act on are included.
+_YAML_SERVICE_TO_RESOURCE: dict[str, str] = {
+    "cloud-run":        "google_cloud_run_service",
+    "cloudrun":         "google_cloud_run_service",
+    "cloud_run":        "google_cloud_run_service",
+    "cloudfunctions":   "google_cloudfunctions_function",
+    "cloud-functions":  "google_cloudfunctions_function",
+    "pubsub":           "google_pubsub_topic",
+    "pub-sub":          "google_pubsub_topic",
+    "gke":              "google_container_cluster",
+    "bigquery":         "google_bigquery_dataset",
+    "cloud-sql":        "google_sql_database_instance",
+    "cloudsql":         "google_sql_database_instance",
+    "redis":            "google_redis_instance",
+    "memorystore":      "google_redis_instance",
+    "artifact-registry":"google_artifact_registry_repo",
+    "secret-manager":   "google_secret_manager_secret",
+    "secretmanager":    "google_secret_manager_secret",
+}
 
 
 def _detect_gcp_resources(content: str, file_type: str) -> List[str]:
-    """Return a list of GCP resource type strings found in the content."""
-    found = []
+    """Return a list of GCP Terraform resource type strings found in the content."""
+    found: list[str] = []
     if file_type in ("terraform", "hcl"):
         for line in content.splitlines():
             stripped = line.strip()
             if stripped.startswith('resource "google_'):
                 # e.g. resource "google_compute_instance" "web"
                 parts = stripped.split('"')
-                if len(parts) >= 2:
+                # Expect at least: ['resource ', type, ' ', label, ...]
+                if len(parts) >= 4:
                     found.append(parts[1])
     elif file_type in ("yaml", "json"):
-        for kw in YAML_GCP_KEYWORDS:
-            if kw.lower() in content.lower():
-                found.append(kw)
+        lower = content.lower()
+        for keyword, resource_type in _YAML_SERVICE_TO_RESOURCE.items():
+            if keyword in lower and resource_type not in found:
+                found.append(resource_type)
     return list(set(found))
 
 

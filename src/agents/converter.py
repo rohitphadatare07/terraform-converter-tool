@@ -2,6 +2,9 @@
 Agent 3 – Terraform Converter
 Converts each discovered GCP IaC file into AWS Terraform HCL.
 Runs once per file; the LangGraph runner calls this node for each FileInfo.
+
+AWS knowledge is pre-fetched from the AWS Labs MCP servers once for all
+files and injected into every conversion prompt for improved accuracy.
 """
 import re
 from pathlib import Path
@@ -10,6 +13,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.graph.state import ConversionState, ConvertedFile
 from src.llm.factory import get_llm
+from src.mcp.client import fetch_aws_knowledge
+from src.agents.analyzer import _collect_all_gcp_types
 
 SYSTEM_PROMPT = """You are a senior DevOps/Cloud engineer specialising in cloud infrastructure
 migration. You convert GCP (Google Cloud Platform) Infrastructure-as-Code into AWS Terraform.
@@ -80,9 +85,23 @@ File type: {file_type}
 
 Context from overall infrastructure analysis:
 {conversion_plan}
-
+{aws_knowledge_section}
 Output ONLY the converted Terraform HCL (no markdown, no backticks):
 """
+
+
+_HCL_FENCE_TAGS = {"hcl", "terraform", "tf", ""}
+
+def _strip_fences(content: str) -> str:
+    """Strip opening/closing markdown code fences from LLM output."""
+    if not content.startswith("```"):
+        return content
+    parts = content.split("```")
+    inner = parts[1] if len(parts) >= 2 else content
+    first_line = inner.splitlines()[0].strip().lower() if inner else ""
+    if first_line in _HCL_FENCE_TAGS or first_line.isalpha():
+        inner = "\n".join(inner.splitlines()[1:])
+    return inner.strip()
 
 
 def _extract_aws_resources(hcl: str):
@@ -106,6 +125,9 @@ def converter_agent(state: ConversionState) -> ConversionState:
     """
     LangGraph node: convert ALL discovered files.
     Each file is converted independently so failures are isolated.
+
+    AWS knowledge is fetched once via MCP before the file loop and shared
+    across all conversion prompts to avoid redundant server startups.
     """
     if not state.discovered_files:
         return state
@@ -114,6 +136,16 @@ def converter_agent(state: ConversionState) -> ConversionState:
         provider=state.provider,
         model=state.model,
         api_key=state.api_key,
+    )
+
+    # ── AWS knowledge enrichment via MCP (fetched once for the whole batch) ─
+    all_gcp_types = _collect_all_gcp_types(state)
+    aws_context = fetch_aws_knowledge(all_gcp_types)
+    aws_knowledge_section = (
+        f"\nAWS Reference Documentation (fetched live — use this for accurate "
+        f"argument names, required fields, and best practices):\n{aws_context}"
+        if aws_context
+        else ""
     )
 
     converted: list[ConvertedFile] = []
@@ -129,21 +161,13 @@ def converter_agent(state: ConversionState) -> ConversionState:
                         file_type=file_info.file_type,
                         content=file_info.content[:8000],  # safety truncation
                         conversion_plan=state.conversion_plan[:2000],
+                        aws_knowledge_section=aws_knowledge_section,
                     )
                 ),
             ]
 
             response = llm.invoke(messages)
-            aws_content = response.content.strip()
-
-            # Strip any accidental markdown fences
-            if aws_content.startswith("```"):
-                parts = aws_content.split("```")
-                # parts[1] contains the code
-                aws_content = parts[1]
-                if aws_content.startswith("hcl") or aws_content.startswith("terraform"):
-                    aws_content = "\n".join(aws_content.splitlines()[1:])
-                aws_content = aws_content.strip()
+            aws_content = _strip_fences(response.content.strip())
 
             output_path = _derive_output_path(
                 file_info.relative_path, state.output_dir

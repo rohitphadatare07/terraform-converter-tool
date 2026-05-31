@@ -2,6 +2,9 @@
 Agent 2 – GCP Infrastructure Analyzer
 Uses the LLM to analyse discovered files, build a resource summary,
 and produce a conversion plan before any code is generated.
+
+AWS knowledge is pre-fetched from the AWS Labs MCP servers and injected
+into the prompt so the LLM can produce a more accurate migration plan.
 """
 import json
 from typing import Any, Dict
@@ -10,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.graph.state import ConversionState
 from src.llm.factory import get_llm
+from src.mcp.client import fetch_aws_knowledge
 
 SYSTEM_PROMPT = """You are an expert cloud infrastructure architect with deep knowledge of
 both Google Cloud Platform (GCP) and Amazon Web Services (AWS). Your task is to analyze
@@ -40,7 +44,7 @@ Files to analyze:
 ---
 {files_summary}
 ---
-"""
+{aws_knowledge_section}"""
 
 
 def _build_files_summary(state: ConversionState) -> str:
@@ -60,9 +64,24 @@ def _build_files_summary(state: ConversionState) -> str:
     return "\n".join(lines)
 
 
+def _collect_all_gcp_types(state: ConversionState) -> list[str]:
+    """Return a de-duplicated list of all GCP resource types across discovered files."""
+    seen: set[str] = set()
+    types: list[str] = []
+    for f in state.discovered_files:
+        for rt in f.resource_types:
+            if rt not in seen:
+                seen.add(rt)
+                types.append(rt)
+    return types
+
+
 def analyzer_agent(state: ConversionState) -> ConversionState:
     """
     LangGraph node: analyse all discovered GCP files and produce a plan.
+
+    AWS knowledge is fetched from the AWS Labs MCP servers before the LLM
+    call so the analysis benefits from up-to-date resource documentation.
     """
     if not state.discovered_files:
         state.warnings.append("Analyzer skipped – no files to analyse.")
@@ -76,10 +95,22 @@ def analyzer_agent(state: ConversionState) -> ConversionState:
 
     files_summary = _build_files_summary(state)
 
+    # ── AWS knowledge enrichment via MCP ───────────────────────────────
+    gcp_types = _collect_all_gcp_types(state)
+    aws_context = fetch_aws_knowledge(gcp_types)
+    aws_knowledge_section = (
+        f"\nAWS Reference Documentation (fetched live):\n{aws_context}"
+        if aws_context
+        else ""
+    )
+
     messages = [
         SystemMessage(content=SYSTEM_PROMPT),
         HumanMessage(
-            content=ANALYSIS_PROMPT.format(files_summary=files_summary)
+            content=ANALYSIS_PROMPT.format(
+                files_summary=files_summary,
+                aws_knowledge_section=aws_knowledge_section,
+            )
         ),
     ]
 

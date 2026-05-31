@@ -27,24 +27,28 @@ def writer_agent(state: ConversionState) -> ConversionState:
             state.errors.append(f"Writer: could not write {dest} – {exc}")
 
     # ── Write supporting files to root of output dir ───────────────────
-    _write_if_content(output_dir / "provider.tf", state.provider_tf)
-    _write_if_content(output_dir / "variables.tf", state.variables_tf)
-    _write_if_content(output_dir / "outputs.tf", state.outputs_tf)
-    _write_if_content(output_dir / "backend.tf", state.backend_tf)
-
-    # ── Write a README.md with migration notes ─────────────────────────
-    readme = _build_readme(state)
-    _write_if_content(output_dir / "README.md", readme)
+    for filename, content in [
+        ("provider.tf",  state.provider_tf),
+        ("variables.tf", state.variables_tf),
+        ("outputs.tf",   state.outputs_tf),
+        ("backend.tf",   state.backend_tf),
+        ("README.md",    _build_readme(state)),
+    ]:
+        if exc := _write_if_content(output_dir / filename, content):
+            state.errors.append(f"Writer: could not write {filename} – {exc}")
 
     return state
 
 
-def _write_if_content(path: Path, content: str) -> None:
-    if content and content.strip():
-        try:
-            path.write_text(content, encoding="utf-8")
-        except Exception:
-            pass  # Errors handled by caller if needed
+def _write_if_content(path: Path, content: str) -> Exception | None:
+    """Write content to path. Returns the exception on failure, None on success."""
+    if not content or not content.strip():
+        return None
+    try:
+        path.write_text(content, encoding="utf-8")
+        return None
+    except Exception as exc:
+        return exc
 
 
 def _build_readme(state: ConversionState) -> str:

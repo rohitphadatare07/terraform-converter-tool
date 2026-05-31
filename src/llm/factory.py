@@ -123,21 +123,3 @@ def get_llm(
         )
 
 
-# Convenience aliases
-PROVIDER_DEFAULTS = {
-    "openai": "gpt-4o",
-    "anthropic": "claude-3-5-sonnet-20241022",
-    "google": "gemini-1.5-pro",
-    "groq": "llama3-70b-8192",
-    "ollama": "codellama:13b",
-    "azure": "gpt-4o",
-}
-
-PROVIDER_ENV_VARS = {
-    "openai": "OPENAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-    "google": "GOOGLE_API_KEY",
-    "groq": "GROQ_API_KEY",
-    "ollama": None,  # No API key needed
-    "azure": "AZURE_OPENAI_API_KEY",
-}

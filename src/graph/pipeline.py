@@ -44,8 +44,8 @@ def _should_continue_after_scanner(state: ConversionState) -> str:
 
 
 def _should_continue_after_analyzer(state: ConversionState) -> str:
-    """Conditional edge: abort if analyzer encountered a fatal error."""
-    if len(state.errors) > 5:          # too many errors → bail out
+    """Conditional edge: abort only when the analyzer failed to produce a plan."""
+    if not state.conversion_plan and state.errors:
         return "reporter"
     return "converter"
 

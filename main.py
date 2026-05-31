@@ -156,8 +156,6 @@ def convert(source, output, provider, model, api_key, verbose):
 
     final_state = None
 
-    step_map = {node: desc for node, desc in steps}
-
     with Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
@@ -167,18 +165,19 @@ def convert(source, output, provider, model, api_key, verbose):
     ) as progress:
         task = progress.add_task("[cyan]Starting pipeline…", total=None)
 
-        # Stream for live progress updates only
-        for event in pipeline.stream(initial_state):
-            for node_name in event:
-                desc = step_map.get(node_name, f"Running {node_name}…")
+        # stream_mode="values" yields the full accumulated state after each node —
+        # the last snapshot IS the final state, so we need only one pipeline run.
+        step_idx = 0
+        raw_final = None
+        for state_snapshot in pipeline.stream(initial_state, stream_mode="values"):
+            if step_idx < len(steps):
+                _, desc = steps[step_idx]
                 progress.update(task, description=f"[cyan]{desc}")
+                step_idx += 1
+            raw_final = state_snapshot
 
-    # invoke() returns the final typed ConversionState
-    raw_result = pipeline.invoke(initial_state)
-    if isinstance(raw_result, dict):
-        final_state = ConversionState(**raw_result)
-    else:
-        final_state = raw_result
+    if raw_final is not None:
+        final_state = ConversionState(**raw_final) if isinstance(raw_final, dict) else raw_final
 
 
     # ── Print report ───────────────────────────────────────────────────
